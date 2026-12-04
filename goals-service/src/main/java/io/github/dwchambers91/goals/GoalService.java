@@ -1,32 +1,34 @@
 package io.github.dwchambers91.goals;
 
-import java.util.Comparator;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Optional;
 
 @Service
+@Transactional(readOnly = true)
 public class GoalService {
 
-    private final Map<Long, Goal> goals = new ConcurrentHashMap<>();
-    private final AtomicLong nextId = new AtomicLong(1);
+    private final GoalRepository repository;
+
+    public GoalService(GoalRepository repository) {
+        this.repository = repository;
+    }
 
     public List<Goal> findAll() {
-        return goals.values().stream()
-                .sorted(Comparator.comparing(Goal::id))
+        return repository.findAll(Sort.by("id")).stream()
+                .map(GoalEntity::toGoal)
                 .toList();
     }
 
-    public Optional<Goal> findById(long id) {
-        return Optional.ofNullable(goals.get(id));
+    public Optional<Goal> findById(Long id) {
+        return repository.findById(id).map(GoalEntity::toGoal);
     }
 
+    @Transactional
     public Goal create(Goal goal) {
-        Goal saved = goal.withId(nextId.getAndIncrement());
-        goals.put(saved.id(), saved);
-        return saved;
+        return repository.save(GoalEntity.fromGoal(goal)).toGoal();
     }
 }

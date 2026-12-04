@@ -11,7 +11,4 @@ public record Goal(
         BigDecimal currentSavings,
         BigDecimal monthlyContribution) {
 
-    public Goal withId(Long newId) {
-        return new Goal(newId, name, currentAge, targetAmount, targetAge, currentSavings, monthlyContribution);
-    }
 }

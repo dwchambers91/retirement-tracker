@@ -50,4 +50,9 @@ public class GoalEntity {
 
     public Long getId() { return id; }
     public String getName() { return name; }
+
+    public static GoalEntity fromGoal(Goal goal) {
+        return new GoalEntity(goal.name(), goal.currentAge(), goal.targetAmount(),
+                goal.targetAge(), goal.currentSavings(), goal.monthlyContribution());
+    }
 }

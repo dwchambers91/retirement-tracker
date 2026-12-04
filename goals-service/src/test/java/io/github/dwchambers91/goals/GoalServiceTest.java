@@ -3,17 +3,17 @@ package io.github.dwchambers91.goals;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.context.annotation.Import;
 
+@DataJpaTest
+@Import(GoalService.class)
 class GoalServiceTest {
 
+    @Autowired
     private GoalService service;
-
-    @BeforeEach
-    void setUp() {
-        service = new GoalService();
-    }
 
     @Test
     void startsWithNoGoals() {
@@ -25,8 +25,8 @@ class GoalServiceTest {
         Goal first = service.create(sampleGoal("First"));
         Goal second = service.create(sampleGoal("Second"));
 
-        assertThat(first.id()).isEqualTo(1L);
-        assertThat(second.id()).isEqualTo(2L);
+        assertThat(first.id()).isNotNull();
+        assertThat(second.id()).isGreaterThan(first.id());
     }
 
     @Test
