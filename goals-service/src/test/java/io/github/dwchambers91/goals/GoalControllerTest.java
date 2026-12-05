@@ -22,6 +22,7 @@ import org.springframework.http.MediaType;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 
 // slice test that only starts the web layer for GoalController
 // no service no repository no database so its fast
@@ -98,6 +99,7 @@ class GoalControllerTest {
     }
 
     // only spaces for the name should fail NotBlank and give 400
+    // now also checks the problem detail body says which field and why
     @Test
     void rejectsBlankName() throws Exception {
         String json = VALID_JSON.replace("\"Retire at 60\"", "\"   \"");
@@ -105,13 +107,17 @@ class GoalControllerTest {
         mockMvc.perform(post("/api/goals")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Invalid goal"))
+                .andExpect(jsonPath("$.errors.name").value("must not be blank"));
 
         // proves the bad data never even reached the service not just that we got a 400
         verifyNoInteractions(goalService);
     }
 
-    // target age 30 is less than current age 35 so the AssertTrue rule fails and gives 400
+    // target age 30 is less than current age 35 so the AssertTrue rule fails
+    // the error key is the method name without "is" and the message is written in GoalRequest
     @Test
     void rejectsTargetAgeNotAfterCurrentAge() throws Exception {
         String json = VALID_JSON.replace("\"targetAge\": 60", "\"targetAge\": 30");
@@ -119,7 +125,25 @@ class GoalControllerTest {
         mockMvc.perform(post("/api/goals")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.targetAgeAfterCurrentAge")
+                        .value("targetAge must be greater than currentAge"));
+
+        verifyNoInteractions(goalService);
+    }
+
+    // only a blank name so the other 5 fields are missing
+    // every broken rule should show up not just the first one
+    // that way the user can fix everything in one try
+    @Test
+    void reportsEveryInvalidField() throws Exception {
+        mockMvc.perform(post("/api/goals")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\": \"\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.length()").value(6))
+                .andExpect(jsonPath("$.errors.currentAge").value("must not be null"))
+                .andExpect(jsonPath("$.errors.monthlyContribution").value("must not be null"));
 
         verifyNoInteractions(goalService);
     }
