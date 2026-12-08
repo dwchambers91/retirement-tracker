@@ -8,19 +8,27 @@ import {vi} from 'vitest';
 
 describe('GoalsDashboard', () => {
   const fakeGoals = signal<Goal[]>([]);
+  // fake versions of the new GoalData members
+  const fakeLoadError = signal<string | null>(null);
+  const load = vi.fn();
   const deleteGoal =vi.fn();
   let fixture: ComponentFixture<GoalsDashboard>;
   let page: HTMLElement;
 
   beforeEach(async () => {
     fakeGoals.set([]);
+    fakeLoadError.set(null);
+    load.mockReset();
     deleteGoal.mockReset();
 
     await TestBed.configureTestingModule({
       imports: [GoalsDashboard],
       providers: [
         provideRouter([]),
-        { provide: GoalData, useValue: { goals: fakeGoals.asReadonly(), deleteGoal: deleteGoal } },
+        {
+          provide: GoalData,
+          useValue: { goals: fakeGoals.asReadonly(), loadError: fakeLoadError.asReadonly(), load, deleteGoal },
+        },
       ],
     }).compileComponents();
 
@@ -102,6 +110,22 @@ describe('GoalsDashboard', () => {
     expect(cards[0].textContent).toContain('Retire at 60');
     expect(cards[0].textContent).toContain('$1,200,000');
     expect(cards[0].textContent).toContain('age 60');
+    expect(page.querySelector('[data-testid="empty-message"]')).toBeNull();
+  });
+
+  // ngOnInit should ask the service for fresh data exactly once
+  it('loads the latest goals when it opens', async () => {
+    await fixture.whenStable();
+
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  // a failed load shows the error not the "no goals yet" message
+  it('shows an error instead of the empty message when goals fail to load', async () => {
+    fakeLoadError.set('Could not load your goals. Please try again later.');
+    await fixture.whenStable();
+
+    expect(page.querySelector('[data-testid="load-error"]')?.textContent).toContain('Could not load');
     expect(page.querySelector('[data-testid="empty-message"]')).toBeNull();
   });
 });

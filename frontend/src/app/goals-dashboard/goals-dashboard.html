@@ -1,7 +1,11 @@
 <section class="dashboard">
   <h2>My retirement goals</h2>
   <a routerLink="/goals/new" data-testid="add-goal-link">Add a goal</a>
-  @if (goalViews().length === 0) {
+  <!-- error comes first otherwise a failed load would wrongly say you have no goals -->
+  <!-- role alert makes screen readers announce it -->
+  @if (loadError()) {
+    <p class="error" role="alert" data-testid="load-error">{{ loadError() }}</p>
+  } @else if (goalViews().length === 0) {
     <p class="empty" data-testid="empty-message">
       You don't have any goals yet. Create one to start tracking your progress.
     </p>
