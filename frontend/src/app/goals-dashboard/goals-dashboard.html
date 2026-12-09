@@ -18,20 +18,29 @@
             Target: {{ view.goal.targetAmount | currency: 'USD' : 'symbol' : '1.0-0' }}
             by age {{ view.goal.targetAge }}
           </p>
-          <p>
-            Projected: {{ view.projection.projectedBalance | currency: 'USD' : 'symbol' : '1.0-0' }}
-          </p>
 
-          @if (view.projection.onTrack) {
-            <p class="status on-track" data-testid="goal-status">On track</p>
-          } @else {
-            <p class="status behind" data-testid="goal-status">Behind</p>
-            @if (view.projection.extraMonthlyNeeded !== null) {
-              <p data-testid="extra-needed">
-                Save {{ view.projection.extraMonthlyNeeded | currency: 'USD' : 'symbol' : '1.0-0' }} more per month to reach your goal.
-              </p>
+          <!-- 3 states the projection arrived or the requests failed or its still loading -->
+          <!-- "as projection" gives the value a short name inside the block -->
+          @if (view.projection; as projection) {
+            <p>
+              Projected: {{ projection.projectedBalance | currency: 'USD' : 'symbol' : '1.0-0' }}
+            </p>
+            @if (projection.onTrack) {
+              <p class="status on-track" data-testid="goal-status">On track</p>
+            } @else {
+              <p class="status behind" data-testid="goal-status">Behind</p>
+              @if (projection.extraMonthlyNeeded !== null) {
+                <p data-testid="extra-needed">
+                  Save {{ projection.extraMonthlyNeeded | currency: 'USD' : 'symbol' : '1.0-0' }} more per month to reach your goal.
+                </p>
+              }
             }
+          } @else if (projectionsFailed()) {
+            <p class="error" data-testid="projection-error">Projection unavailable right now.</p>
+          } @else {
+            <p class="loading" data-testid="projection-loading">Calculating projection…</p>
           }
+
           <div class="card-actions">
             <a [routerLink]="['/goals', view.goal.id, 'edit']" data-testid="edit-link">Edit</a>
             <button type="button" (click)="remove(view.goal)" data-testid="delete-button">Delete</button>

@@ -1,5 +1,6 @@
-import { Goal } from '../models/goal.model';
-
+// shape of what the projections service sends back
+// java BigDecimal comes over as plain json numbers
+// required and extra are null when theres no time left
 export interface Projection {
   projectedBalance: number;
   onTrack: boolean;
@@ -7,34 +8,6 @@ export interface Projection {
   extraMonthlyNeeded: number | null;
 }
 
+// only used for the disclaimer text now
+// has to match DEFAULT_ANNUAL_RETURN in the java ProjectionCalculator
 export const DEFAULT_ANNUAL_RETURN = 0.05;
-
-export function projectGoal(goal: Goal, annualReturnRate: number = DEFAULT_ANNUAL_RETURN): Projection {
-
-  // Whole years only. A goals ages are whole numbers, so partial years aren't modeled.
-  const months = (goal.targetAge - goal.currentAge) * 12;
-
-  if (months <= 0) {
-    return {
-      projectedBalance: goal.currentSavings,
-      onTrack: goal.currentSavings >= goal.targetAmount,
-      requiredMonthlyContribution: null,
-      extraMonthlyNeeded: null,
-    };
-  }
-
-  const monthlyRate = annualReturnRate / 12;
-  const savingsGrowth = monthlyRate === 0 ? 1 : Math.pow(1 + monthlyRate, months);
-  const contributionGrowth = monthlyRate === 0 ? months : (savingsGrowth - 1) / monthlyRate;
-
-  const projectedBalance = goal.currentSavings * savingsGrowth + goal.monthlyContribution * contributionGrowth;
-  const shortfall = goal.targetAmount - goal.currentSavings * savingsGrowth;
-  const requiredMonthlyContribution = Math.max(0, shortfall / contributionGrowth);
-
-  return {
-    projectedBalance,
-    onTrack: projectedBalance >= goal.targetAmount,
-    requiredMonthlyContribution,
-    extraMonthlyNeeded: Math.max(0, requiredMonthlyContribution - goal.monthlyContribution),
-  };
-}

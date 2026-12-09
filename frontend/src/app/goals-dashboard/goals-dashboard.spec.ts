@@ -5,11 +5,19 @@ import { GoalData } from '../services/goal-data';
 import { Goal } from '../models/goal.model';
 import {provideRouter} from '@angular/router';
 import {vi} from 'vitest';
+import { NEVER, of, throwError } from 'rxjs';
+import { ProjectionApi } from '../projection/projection-api';
+import { Projection } from '../projection/projection';
 
 describe('GoalsDashboard', () => {
   const fakeGoals = signal<Goal[]>([]);
   // fake versions of the new GoalData members
   const fakeLoadError = signal<string | null>(null);
+  // fake projections service
+  // of() returns a value right away, throwError fails and NEVER never answers
+  const project = vi.fn();
+  const onTrack: Projection = { projectedBalance: 250_000, onTrack: true, requiredMonthlyContribution: 0, extraMonthlyNeeded: 0 };
+  const behind: Projection = { projectedBalance: 0, onTrack: false, requiredMonthlyContribution: 900, extraMonthlyNeeded: 900 };
   const load = vi.fn();
   const deleteGoal =vi.fn();
   let fixture: ComponentFixture<GoalsDashboard>;
@@ -20,6 +28,9 @@ describe('GoalsDashboard', () => {
     fakeLoadError.set(null);
     load.mockReset();
     deleteGoal.mockReset();
+    project.mockReset();
+    // every test gets an on track answer unless it says otherwise
+    project.mockReturnValue(of(onTrack));
 
     await TestBed.configureTestingModule({
       imports: [GoalsDashboard],
@@ -29,6 +40,11 @@ describe('GoalsDashboard', () => {
           provide: GoalData,
           useValue: { goals: fakeGoals.asReadonly(), loadError: fakeLoadError.asReadonly(), load, deleteGoal },
         },
+        {
+          provide: ProjectionApi,
+          useValue: { project }
+        },
+
       ],
     }).compileComponents();
 
@@ -69,24 +85,22 @@ describe('GoalsDashboard', () => {
     expect(deleteGoal).not.toHaveBeenCalled();
   });
 
-  it('shows "On track" when savings already meet the target', async () => {
-    fakeGoals.set([
-      { id: 1, name: 'Covered', currentAge: 30, targetAge: 60, targetAmount: 100_000, currentSavings: 200_000, monthlyContribution: 0 },
-    ]);
+  it('shows "On track" when the projections service says so', async () => {
+    project.mockReturnValue(of(onTrack));
+    fakeGoals.set([oneGoal]);
     await fixture.whenStable();
 
     expect(page.querySelector('[data-testid="goal-status"]')?.textContent).toContain('On track');
     expect(page.querySelector('[data-testid="extra-needed"]')).toBeNull();
   });
 
-  it('shows "Behind" and the extra monthly amount when short of the target', async () => {
-    fakeGoals.set([
-      { id: 1, name: 'Short', currentAge: 30, targetAge: 60, targetAmount: 1_000_000, currentSavings: 0, monthlyContribution: 0 },
-    ]);
+  it('shows "Behind" and the extra monthly amount when the projections service says so', async () => {
+    project.mockReturnValue(of(behind));
+    fakeGoals.set([oneGoal]);
     await fixture.whenStable();
 
     expect(page.querySelector('[data-testid="goal-status"]')?.textContent).toContain('Behind');
-    expect(page.querySelector('[data-testid="extra-needed"]')).toBeTruthy();
+    expect(page.querySelector('[data-testid="extra-needed"]')?.textContent).toContain('$900');
   });
 
   it('shows a message when there are no goals', async () => {
@@ -127,5 +141,45 @@ describe('GoalsDashboard', () => {
 
     expect(page.querySelector('[data-testid="load-error"]')?.textContent).toContain('Could not load');
     expect(page.querySelector('[data-testid="empty-message"]')).toBeNull();
+  });
+
+  // one request per goal and each gets its own goal
+  it('asks the projections service once for each goal', async () => {
+    const second: Goal = { ...oneGoal, id: 8, name: 'Early retirement' };
+    fakeGoals.set([oneGoal, second]);
+    await fixture.whenStable();
+
+    expect(project).toHaveBeenCalledTimes(2);
+    expect(project).toHaveBeenCalledWith(oneGoal);
+    expect(project).toHaveBeenCalledWith(second);
+  });
+
+  // the number on screen comes from the server answer
+  it('shows the projected balance from the projections service', async () => {
+    project.mockReturnValue(of({ ...behind, projectedBalance: 1_189_174.25 }));
+    fakeGoals.set([oneGoal]);
+    await fixture.whenStable();
+
+    expect(page.querySelector('[data-testid="goal-card"]')?.textContent).toContain('$1,189,174');
+  });
+
+  // NEVER never answers so the card stays in its loading state
+  it('shows a calculating message while waiting for the projection', async () => {
+    project.mockReturnValue(NEVER);
+    fakeGoals.set([oneGoal]);
+    await fixture.whenStable();
+
+    expect(page.querySelector('[data-testid="projection-loading"]')).toBeTruthy();
+  });
+
+  // the goal card still shows with its name and actions
+  // only the projection part says its unavailable
+  it('shows a message when projections cannot be calculated', async () => {
+    project.mockReturnValue(throwError(() => new Error('projections service down')));
+    fakeGoals.set([oneGoal]);
+    await fixture.whenStable();
+
+    expect(page.querySelector('[data-testid="projection-error"]')).toBeTruthy();
+    expect(page.querySelector('[data-testid="goal-card"]')?.textContent).toContain('Retire at 60');
   });
 });

@@ -51,3 +51,9 @@
 .error {
   color: #b00020;
 }
+
+// muted text while the projection is on its way
+.loading {
+  color: #666;
+  font-style: italic;
+}
