@@ -46,3 +46,14 @@
   gap: 1rem;
   margin-top: 0.75rem;
 }
+
+// same red as the form errors so problems look the same everywhere
+.error {
+  color: #b00020;
+}
+
+// muted text while the projection is on its way
+.loading {
+  color: #666;
+  font-style: italic;
+}

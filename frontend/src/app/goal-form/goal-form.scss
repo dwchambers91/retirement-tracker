@@ -26,3 +26,11 @@
   gap: 1rem;
   align-items: center;
 }
+
+// box around the server error message so it stands out from the field errors
+.save-error {
+  border: 1px solid #b42318;
+  border-radius: 4px;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 1rem;
+}

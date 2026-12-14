@@ -4,6 +4,8 @@ import { vi } from 'vitest';
 import { GoalForm } from './goal-form';
 import { GoalData } from '../services/goal-data';
 import { Goal } from '../models/goal.model';
+import { HttpErrorResponse } from '@angular/common/http';
+import { NEVER, of, throwError } from 'rxjs';
 
 const existingGoal: Goal = {
   id: 7,
@@ -111,6 +113,7 @@ describe('GoalForm', () => {
     });
 
     it('saves a valid goal and returns to the dashboard', async () => {
+      addGoal.mockReturnValue(of({ id: 9, name: 'Retire at 62', currentAge: 35, targetAmount: 900_000, targetAge: 62, currentSavings: 40_000, monthlyContribution: 1_000 }));
       fillValidForm();
 
       await submit();
@@ -126,11 +129,47 @@ describe('GoalForm', () => {
       expect(updateGoal).not.toHaveBeenCalled();
       expect(router.navigate).toHaveBeenCalledWith(['/']);
     });
+    // fake 400 shaped like my ApiExceptionHandler problem detail
+    // the user should see each server message and stay on the form
+    it('shows the server field errors when the server rejects the goal', async () => {
+      addGoal.mockReturnValue(throwError(() => new HttpErrorResponse({
+        status: 400,
+        error: { title: 'Invalid goal', errors: { name: 'must not be blank' } },
+      })));
+      fillValidForm();
+
+      await submit();
+
+      expect(page.querySelector('[data-testid="save-error"]')).toBeTruthy();
+      expect(page.querySelector('[data-testid="server-error"]')?.textContent).toContain('Goal name: must not be blank');
+      expect(router.navigate).not.toHaveBeenCalled();
+    });
+
+    // status 0 is what the browser reports when the server is down or cors blocks it
+    it('shows a general message when saving fails for another reason', async () => {
+      addGoal.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+      fillValidForm();
+
+      await submit();
+
+      expect(page.querySelector('[data-testid="save-error"]')?.textContent).toContain('Could not save');
+      expect(page.querySelectorAll('[data-testid="server-error"]').length).toBe(0);
+    });
+
+    // NEVER never answers so the request stays in flight
+    it('disables the save button while the goal is saving', async () => {
+      addGoal.mockReturnValue(NEVER);
+      fillValidForm();
+
+      await submit();
+
+      expect(page.querySelector<HTMLButtonElement>('[data-testid="save-button"]')!.disabled).toBe(true);
+    });
   });
 
   describe('editing a goal', () => {
     it('fills the form with the existing goal', async () => {
-      getGoal.mockReturnValue(existingGoal);
+      getGoal.mockReturnValue(of(existingGoal));
 
       await render('7');
 
@@ -141,10 +180,11 @@ describe('GoalForm', () => {
     });
 
     it('saves changes under the same id and returns to the dashboard', async () => {
-      getGoal.mockReturnValue(existingGoal);
+      getGoal.mockReturnValue(of(existingGoal));
       await render('7');
 
       type('name-input', 'Retire at 62');
+      updateGoal.mockReturnValue(of({ ...existingGoal, name: 'Retire at 62' }));
       await submit();
 
       expect(updateGoal).toHaveBeenCalledWith({ ...existingGoal, name: 'Retire at 62' });
@@ -153,7 +193,8 @@ describe('GoalForm', () => {
     });
 
     it('returns to the dashboard when the goal does not exist', async () => {
-      getGoal.mockReturnValue(undefined);
+      // the server answers 404 for an id it doesn't have
+      getGoal.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404 })));
 
       await render('999');
 
