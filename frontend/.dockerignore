@@ -1,0 +1,7 @@
+# never copy windows node_modules into a linux image
+# packages like esbuild include native programs built for windows that wont run on linux
+# npm ci inside the container installs the linux versions
+node_modules/
+dist/
+.angular/
+.vscode/
