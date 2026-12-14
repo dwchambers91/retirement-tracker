@@ -1,16 +1,17 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
+import { Observable, tap } from 'rxjs';
 import { Goal } from '../models/goal.model';
 
 @Injectable({ providedIn: 'root' })
 export class GoalData {
   private readonly http = inject(HttpClient);
 
-  // goals service from lesson 10 hardcoded for now
+  // goals service hardcoded for now
   // moves to config in the docker and aws phase
   private readonly apiUrl = 'http://localhost:8081/api/goals';
 
-  // starts empty now the real goals come from the server instead of mock data
+  // starts empty the real goals come from the server
   private readonly goalsSignal = signal<Goal[]>([]);
   readonly goals = this.goalsSignal.asReadonly();
 
@@ -18,9 +19,7 @@ export class GoalData {
   private readonly loadErrorSignal = signal<string | null>(null);
   readonly loadError = this.loadErrorSignal.asReadonly();
 
-  // http.get only describes the request nothing is sent until subscribe (observables are lazy)
-  // next runs once with the json already parsed into Goal[]
-  // error runs instead if the server is down or the browser blocks it like cors
+  // http.get only describes the request nothing is sent until subscribe lazy
   // no unsubscribe needed http observables complete after one response
   load(): void {
     this.http.get<Goal[]>(this.apiUrl).subscribe({
@@ -34,23 +33,39 @@ export class GoalData {
     });
   }
 
+  // the methods below return the observable instead of subscribing
+  // so the caller knows when its done (navigate) or failed (show an error)
+  // tap runs a side effect when the server answers without changing the value
+  // here it keeps the shared goals list in sync
+  // all of them are pessimistic the list only changes after the server says it worked
 
-  addGoal(newGoal: Omit<Goal, 'id'>): Goal {
-    const nextId = Math.max(0, ...this.goalsSignal().map((g) => g.id)) + 1;
-    const goal: Goal = { ...newGoal, id: nextId };
-    this.goalsSignal.update((goals) => [...goals, goal]);
-    return goal;
+  // POST the new goal the server picks the id and sends back the saved goal
+  addGoal(newGoal: Omit<Goal, 'id'>): Observable<Goal> {
+    return this.http.post<Goal>(this.apiUrl, newGoal).pipe(
+      tap((saved) => this.goalsSignal.update((goals) => [...goals, saved])),
+    );
   }
 
-  getGoal(id: number): Goal | undefined {
-    return this.goalsSignal().find(g => g.id === id);
+  // asks the server for one goal so the edit page works even after a refresh
+  // when the list in memory would be empty
+  // a missing id comes back as a 404 error
+  getGoal(id: number): Observable<Goal> {
+    return this.http.get<Goal>(`${this.apiUrl}/${id}`);
   }
 
-  updateGoal(update: Goal)  {
-    this.goalsSignal.update((goals) => goals.map((g) => (g.id === update.id ? update : g)));
+  // PUT replaces the whole goal
+  // the id goes in the url and the rest goes in the body matching GoalRequest on the server
+  updateGoal(goal: Goal): Observable<Goal> {
+    const { id, ...changes } = goal;
+    return this.http.put<Goal>(`${this.apiUrl}/${id}`, changes).pipe(
+      tap((saved) => this.goalsSignal.update((goals) => goals.map((g) => (g.id === saved.id ? saved : g)))),
+    );
   }
 
-  deleteGoal(id: number): void {
-    this.goalsSignal.update((goals) => goals.filter((g) => g.id !== id));
+  // the server answers 204 with no body so the type is void
+  deleteGoal(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.apiUrl}/${id}`).pipe(
+      tap(() => this.goalsSignal.update((goals) => goals.filter((g) => g.id !== id))),
+    );
   }
 }

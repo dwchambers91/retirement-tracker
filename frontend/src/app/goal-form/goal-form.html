@@ -53,8 +53,26 @@
       }
     </div>
 
+    <!-- shows when the server rejects the save -->
+    <!-- either the per field list from problem detail or a general message -->
+    @if (saveError(); as message) {
+      <div class="error save-error" role="alert" data-testid="save-error">
+        <p>{{ message }}</p>
+        @if (serverErrors().length > 0) {
+          <ul>
+            @for (serverError of serverErrors(); track $index) {
+              <li data-testid="server-error">{{ serverError.field }}: {{ serverError.message }}</li>
+            }
+          </ul>
+        }
+      </div>
+    }
+
     <div class="actions">
-      <button type="submit" data-testid="save-button">{{ isEditing() ? 'Save changes' : 'Save goal' }}</button>
+      <!-- disabled while saving so a double click cant send the same goal twice -->
+      <button type="submit" [disabled]="saving()" data-testid="save-button">
+        {{ saving() ? 'Saving…' : (isEditing() ? 'Save changes' : 'Save goal') }}
+      </button>
       <a routerLink="/">Cancel</a>
     </div>
   </form>

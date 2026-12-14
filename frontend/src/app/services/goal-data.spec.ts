@@ -68,50 +68,70 @@ describe('GoalData', () => {
     expect(service.loadError()).toContain('Could not load');
   });
 
-  it('adds a goal with a new unique id', () => {
+  // the server picks the id so the list gets the goal it sent back
+  it('creates a goal on the server and adds the saved goal to the list', () => {
     loadServerGoals();
-    const before = service.goals().length;
+    const newGoal = { name: 'Test Goal', currentAge: 40, targetAmount: 500_000, targetAge: 65, currentSavings: 1_000, monthlyContribution: 200 };
 
-    const added = service.addGoal({
-      name: 'Test Goal',
-      currentAge: 40,
-      targetAmount: 500_000,
-      targetAge: 65,
-      currentSavings: 1_000,
-      monthlyContribution: 200,
-    });
+    service.addGoal(newGoal).subscribe();
 
-    const ids = service.goals().map((g) => g.id);
-    expect(service.goals().length).toBe(before + 1);
-    expect(service.goals()).toContainEqual(added);
-    expect(new Set(ids).size).toBe(ids.length);
+    const request = httpMock.expectOne(apiUrl);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual(newGoal);
+    request.flush({ ...newGoal, id: 3 });
+
+    expect(service.goals().map((g) => g.id)).toEqual([1, 2, 3]);
   });
 
-  it('finds a goal by id, or returns undefined', () => {
-    loadServerGoals();
-    const first = service.goals()[0];
+  it('gets one goal from the server by id', () => {
+    let result: Goal | undefined;
 
-    expect(service.getGoal(first.id)).toEqual(first);
-    expect(service.getGoal(-1)).toBeUndefined();
+    service.getGoal(2).subscribe((goal) => (result = goal));
+
+    const request = httpMock.expectOne(`${apiUrl}/2`);
+    expect(request.request.method).toBe('GET');
+    request.flush(serverGoals[1]);
+
+    expect(result).toEqual(serverGoals[1]);
   });
 
-  it('updates only the goal with a matching id', () => {
+  // id goes in the url not the body to match GoalRequest in java
+  it('updates a goal with PUT and replaces only that goal in the list', () => {
     loadServerGoals();
-    const [first, second] = service.goals();
+    const renamed = { ...serverGoals[0], name: 'Renamed' };
 
-    service.updateGoal({ ...first, name: 'Renamed' });
+    service.updateGoal(renamed).subscribe();
 
-    expect(service.getGoal(first.id)?.name).toBe('Renamed');
-    expect(service.getGoal(second.id)).toEqual(second);
+    const request = httpMock.expectOne(`${apiUrl}/1`);
+    expect(request.request.method).toBe('PUT');
+    expect(request.request.body).not.toHaveProperty('id');
+    request.flush(renamed);
+
+    expect(service.goals()[0].name).toBe('Renamed');
+    expect(service.goals()[1]).toEqual(serverGoals[1]);
   });
 
-  it('deletes only the goal with a matching id', () => {
+  // flush with null and status 204 is how the fake server answers "deleted no body"
+  it('deletes a goal on the server and then removes it from the list', () => {
     loadServerGoals();
-    const [first, second] = service.goals();
 
-    service.deleteGoal(first.id);
+    service.deleteGoal(1).subscribe();
 
-    expect(service.getGoal(first.id)).toBeUndefined();
-    expect(service.getGoal(second.id)).toEqual(second);
+    const request = httpMock.expectOne(`${apiUrl}/1`);
+    expect(request.request.method).toBe('DELETE');
+    request.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(service.goals().map((g) => g.id)).toEqual([2]);
+  });
+
+  // pessimistic if the server fails the goal stays in the list
+  it('keeps the goal in the list when the delete fails', () => {
+    loadServerGoals();
+
+    service.deleteGoal(1).subscribe({ error: () => {} });
+
+    httpMock.expectOne(`${apiUrl}/1`).flush('boom', { status: 500, statusText: 'Server Error' });
+
+    expect(service.goals().map((g) => g.id)).toEqual([1, 2]);
   });
 });

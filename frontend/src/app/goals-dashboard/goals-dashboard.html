@@ -1,6 +1,9 @@
 <section class="dashboard">
   <h2>My retirement goals</h2>
   <a routerLink="/goals/new" data-testid="add-goal-link">Add a goal</a>
+  @if (deleteError(); as message) {
+    <p class="error" role="alert" data-testid="delete-error">{{ message }}</p>
+  }
   <!-- error comes first otherwise a failed load would wrongly say you have no goals -->
   <!-- role alert makes screen readers announce it -->
   @if (loadError()) {

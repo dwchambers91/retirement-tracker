@@ -1,4 +1,4 @@
-import { Component, computed, inject, OnInit } from '@angular/core';
+import { Component, computed, inject, OnInit, signal} from '@angular/core';
 import { CurrencyPipe, PercentPipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
@@ -58,9 +58,18 @@ export class GoalsDashboard implements OnInit {
     this.goalData.load();
   }
 
+  // message if a delete fails null means no problem
+  protected readonly deleteError = signal<string | null>(null);
+
+  // deleteGoal returns an observable so nothing happens until subscribe
+  // the card only disappears after the server says it worked (pessimistic)
   protected remove(goal: Goal): void {
-    if (window.confirm(`Delete "${goal.name}"? This action cannot be undone.`)) {
-      this.goalData.deleteGoal(goal.id);
+    if (!window.confirm(`Delete "${goal.name}"? This action cannot be undone.`)) {
+      return;
     }
+    this.deleteError.set(null);
+    this.goalData.deleteGoal(goal.id).subscribe({
+      error: () => this.deleteError.set(`Could not delete "${goal.name}". Please try again.`),
+    });
   }
 }

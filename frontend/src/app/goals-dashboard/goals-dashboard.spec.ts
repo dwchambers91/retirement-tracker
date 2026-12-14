@@ -28,6 +28,7 @@ describe('GoalsDashboard', () => {
     fakeLoadError.set(null);
     load.mockReset();
     deleteGoal.mockReset();
+    deleteGoal.mockReturnValue(of(undefined));
     project.mockReset();
     // every test gets an on track answer unless it says otherwise
     project.mockReturnValue(of(onTrack));
@@ -181,5 +182,18 @@ describe('GoalsDashboard', () => {
 
     expect(page.querySelector('[data-testid="projection-error"]')).toBeTruthy();
     expect(page.querySelector('[data-testid="goal-card"]')?.textContent).toContain('Retire at 60');
+  });
+
+  // the card stays and the user gets told when the server cant delete
+  it('shows an error when a delete fails', async () => {
+    deleteGoal.mockReturnValue(throwError(() => new Error('server down')));
+    fakeGoals.set([oneGoal]);
+    await fixture.whenStable();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    page.querySelector<HTMLButtonElement>('[data-testid="delete-button"]')!.click();
+    await fixture.whenStable();
+
+    expect(page.querySelector('[data-testid="delete-error"]')?.textContent).toContain('Could not delete');
   });
 });
