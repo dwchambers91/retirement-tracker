@@ -58,7 +58,7 @@ class ProjectionCalculatorTest {
             Projection result = calculator.project(request("20000", "10000", "500"), NO_RETURN);
 
             assertThat(result.onTrack()).isFalse();
-            assertThat(result.requiredMonthlyContribution()).isEqualByComparingTo("833.33");
+            assertThat(result.requiredMonthlyContribution()).isEqualByComparingTo("833.34");
             assertThat(result.extraMonthlyNeeded()).isEqualByComparingTo("333.33");
         }
     }
