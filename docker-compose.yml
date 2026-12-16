@@ -1,0 +1,61 @@
+# runs the whole app with one command docker compose up --build
+# compose puts all these containers on one private network
+# inside it containers find each other by service name (postgres goals-service ...)
+# the browser is outside that network so angular still calls localhost and the published ports
+# ${...} values come from the .env file next to this one
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      # :? makes compose stop with this message if the password is missing instead of starting without one
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      # named volume so the data survives the container being removed
+      # postgres 18 images keep their data under /var/lib/postgresql
+      - goals-data:/var/lib/postgresql
+    ports:
+      # only so i can look at the database from intellij goals-service does not need this
+      - "5432:5432"
+    healthcheck:
+      # pg_isready answers once postgres actually accepts connections not just when the container starts
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  goals-service:
+    build: ./goals-service
+    environment:
+      # these override application.properties (relaxed binding) so the same image can use h2 or postgres
+      # "postgres" is the service name above compose turns it into the containers address
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      # update keeps the table and data across restarts create-drop would delete it
+      # flyway replaces this in 13.4
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+    ports:
+      - "8081:8081"
+    depends_on:
+      # wait for the healthcheck not just for the container to exist
+      postgres:
+        condition: service_healthy
+
+  projections-service:
+    build: ./projections-service
+    ports:
+      - "8082:8082"
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "4200:80"
+    depends_on:
+      - goals-service
+      - projections-service
+
+volumes:
+  goals-data:
