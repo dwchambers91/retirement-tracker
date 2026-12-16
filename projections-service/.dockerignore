@@ -1,0 +1,6 @@
+# files docker shouldnt send into the build
+# target gets rebuilt inside the container anyway and a stale jar could sneak in
+target/
+.idea/
+*.iml
+HELP.md
