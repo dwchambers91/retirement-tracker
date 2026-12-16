@@ -34,9 +34,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
-      # update keeps the table and data across restarts create-drop would delete it
-      # flyway replaces this in 13.4
-      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+
     ports:
       - "8081:8081"
     depends_on:
