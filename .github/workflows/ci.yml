@@ -1,0 +1,89 @@
+# continuous integration runs on every pull request to main and every push to main
+# builds all three apps runs all their tests and checks the docker images still build
+# github runs it on a fresh ubuntu machine (a runner) so nothing depends on my laptop
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# if i push again to the same pr cancel the run thats still going instead of running both
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # the first three jobs have no needs so they run at the same time on 3 separate runners
+
+  goals-service:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # every run step starts in this folder
+        working-directory: goals-service
+    steps:
+      # gets the code at the commit being tested
+      - uses: actions/checkout@v5
+      # installs the same jdk used locally
+      # cache maven keeps downloaded dependencies between runs so builds after the first are faster
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: goals-service/pom.xml
+      # verify compiles runs the tests and builds the jar
+      # -B is batch mode so the log isnt full of download progress
+      - name: Build and test
+        run: ./mvnw -B verify
+
+  projections-service:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: projections-service
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: projections-service/pom.xml
+      - name: Build and test
+        run: ./mvnw -B verify
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      # ci installs exactly what the lock file says same as in the dockerfile
+      - run: npm ci
+      - name: Unit tests
+        run: npx ng test --watch=false
+      # catches build only problems like a budget being exceeded that tests dont see
+      - name: Production build
+        run: npx ng build
+
+  docker:
+    # only starts after all three jobs above pass no point building images from code that fails its tests
+    needs: [goals-service, projections-service, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # the runner has no .env (its in .gitignore) and compose wont even read the file without POSTGRES_PASSWORD
+      # building images doesnt use the password so the example values are fine here
+      - name: Create .env from the example
+        run: cp .env.example .env
+      - name: Build all images
+        run: docker compose build
