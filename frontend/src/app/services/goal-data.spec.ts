@@ -5,7 +5,7 @@ import { GoalData } from './goal-data';
 import { Goal } from '../models/goal.model';
 
 describe('GoalData', () => {
-  const apiUrl = 'http://localhost:8081/api/goals';
+  const apiUrl = '/api/goals';
   let service: GoalData;
   let httpMock: HttpTestingController;
 

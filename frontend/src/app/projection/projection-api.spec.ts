@@ -30,7 +30,7 @@ describe('ProjectionApi', () => {
 
     api.project(goal).subscribe((projection) => (result = projection));
 
-    const request = httpMock.expectOne('http://localhost:8082/api/projections');
+    const request = httpMock.expectOne('/api/projections');
     expect(request.request.method).toBe('POST');
     expect(request.request.body).toEqual({ currentAge: 35, targetAmount: 1_200_000, targetAge: 60, currentSavings: 85_000, monthlyContribution: 1_500 });
     request.flush(serverAnswer);
