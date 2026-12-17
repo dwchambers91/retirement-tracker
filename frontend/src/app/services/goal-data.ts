@@ -7,9 +7,9 @@ import { Goal } from '../models/goal.model';
 export class GoalData {
   private readonly http = inject(HttpClient);
 
-  // goals service hardcoded for now
-  // moves to config in the docker and aws phase
-  private readonly apiUrl = 'http://localhost:8081/api/goals';
+  // relative url so the browser calls whatever server the page came from
+  // ng serve proxy, nginx in docker compose and the aws load balancer each route /api/goals to goals-service
+  private readonly apiUrl = '/api/goals';
 
   // starts empty the real goals come from the server
   private readonly goalsSignal = signal<Goal[]>([]);

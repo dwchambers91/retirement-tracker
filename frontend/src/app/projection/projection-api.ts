@@ -10,8 +10,8 @@ import { Projection } from './projection';
 export class ProjectionApi {
   private readonly http = inject(HttpClient);
 
-  // hardcoded for now like the goals url moves to config in the aws phase
-  private readonly apiUrl = 'http://localhost:8082/api/projections';
+  // relative url same idea as GoalData, whatever is in front routes /api/projections to projections-service
+  private readonly apiUrl = '/api/projections';
 
   // destructuring pulls out just the 5 numbers the server needs
   // so id and name dont get sent the request matches ProjectionRequest exactly

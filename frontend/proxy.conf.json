@@ -1,0 +1,10 @@
+{
+  "/api/goals": {
+    "target": "http://localhost:8081",
+    "secure": false
+  },
+  "/api/projections": {
+    "target": "http://localhost:8082",
+    "secure": false
+  }
+}
