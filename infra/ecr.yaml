@@ -1,0 +1,56 @@
+# image repositories for the retirement tracker
+# its own stack because it lives forever
+# the app stack gets deleted between interviews but these keep the pushed images
+AWSTemplateFormatVersion: '2010-09-09'
+Description: ECR repositories for retirement-tracker (long-lived)
+
+Resources:
+  # GoalsServiceRepository is the logical id (my name for it in this file)
+  # RepositoryName is the real name in aws (the physical id)
+  GoalsServiceRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: retirement-tracker/goals-service
+      # immutable means a tag can never be pushed twice
+      # so a tag like a git commit always means exactly the same image
+      ImageTagMutability: IMMUTABLE
+      # basic vulnerability scan on every push free and shows known cves in the console
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      # only keep the 5 newest images so storage cant slowly grow forever
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"keep the 5 newest images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":5},"action":{"type":"expire"}}]}
+
+  # cloudformation has no loops so each repository is written out
+  ProjectionsServiceRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: retirement-tracker/projections-service
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"keep the 5 newest images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":5},"action":{"type":"expire"}}]}
+
+  FrontendRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: retirement-tracker/frontend
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"keep the 5 newest images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":5},"action":{"type":"expire"}}]}
+
+# values the stack reports back
+# !GetAtt reads an attribute aws only knows after creating the resource like its full url
+Outputs:
+  GoalsServiceRepositoryUri:
+    Value: !GetAtt GoalsServiceRepository.RepositoryUri
+  ProjectionsServiceRepositoryUri:
+    Value: !GetAtt ProjectionsServiceRepository.RepositoryUri
+  FrontendRepositoryUri:
+    Value: !GetAtt FrontendRepository.RepositoryUri
