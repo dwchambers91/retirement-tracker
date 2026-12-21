@@ -1,0 +1,83 @@
+# the app stack everything that runs the demo
+# created before an interview and deleted after so it only costs money while its up
+# the image repositories live in their own stack (ecr.yaml) so they survive deletes
+AWSTemplateFormatVersion: '2010-09-09'
+Description: retirement-tracker app (database for now, ECS and load balancer added in 15.4)
+
+# values passed in when the stack is created
+# cloudformation cant look up the default vpc on its own so i pass its ids in
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetIds:
+    # a comma separated list, at least 2 availability zones because rds requires it
+    Type: List<AWS::EC2::Subnet::Id>
+
+Resources:
+  # firewall for the containers
+  # empty for now, the load balancer rule comes in 15.4
+  # created here so the database rule below can point at it
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: retirement-tracker containers
+      VpcId: !Ref VpcId
+
+  # firewall for the database
+  # only lets in postgres traffic (5432) from things in the app security group
+  # no ip ranges at all so my laptop and the internet cant reach it
+  DatabaseSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: retirement-tracker database
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref AppSecurityGroup
+
+  # which subnets rds is allowed to use
+  DatabaseSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: retirement-tracker database subnets
+      SubnetIds: !Ref SubnetIds
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    # rds defaults to taking a final snapshot when the stack is deleted
+    # that snapshot would sit there costing storage forever, and demo data isnt worth keeping
+    # Delete means really gone (in production this would be Snapshot or Retain)
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Engine: postgres
+      # no EngineVersion so rds picks its current default postgres version
+      # flyway creates the same table on any recent version
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: 20
+      StorageType: gp3
+      # the database flyway will create the goals table in, same name as docker compose
+      DBName: goals
+      MasterUsername: goals
+      # rds makes up the password and keeps it in secrets manager, nobody ever types or sees it
+      ManageMasterUserPassword: true
+      # no public ip, only reachable from inside the vpc through the security group
+      PubliclyAccessible: false
+      # one availability zone and no automatic backups, cheaper and faster to create for a demo
+      MultiAZ: false
+      BackupRetentionPeriod: 0
+      DBSubnetGroupName: !Ref DatabaseSubnetGroup
+      VPCSecurityGroups:
+        - !Ref DatabaseSecurityGroup
+
+Outputs:
+  # the host name goals-service will connect to
+  DatabaseEndpoint:
+    Value: !GetAtt Database.Endpoint.Address
+  # where the password lives, ecs reads it from here in 15.4
+  DatabaseSecretArn:
+    Value: !GetAtt Database.MasterUserSecret.SecretArn
+  AppSecurityGroupId:
+    Value: !Ref AppSecurityGroup
