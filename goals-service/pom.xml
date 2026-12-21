@@ -81,6 +81,12 @@
 			<artifactId>flyway-database-postgresql</artifactId>
 			<scope>runtime</scope>
 		</dependency>
+		<!-- production ready endpoints, only use /actuator/health -->
+		<!-- the aws load balancer calls it to decide if this container is healthy -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+		</dependency>
 	</dependencies>
 
 	<build>
