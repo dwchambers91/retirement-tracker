@@ -2,30 +2,58 @@
 # created before an interview and deleted after so it only costs money while its up
 # the image repositories live in their own stack (ecr.yaml) so they survive deletes
 AWSTemplateFormatVersion: '2010-09-09'
-Description: retirement-tracker app (database for now, ECS and load balancer added in 15.4)
+Description: retirement-tracker app (database, ECS services, load balancer)
 
-# values passed in when the stack is created
-# cloudformation cant look up the default vpc on its own so i pass its ids in
 Parameters:
   VpcId:
     Type: AWS::EC2::VPC::Id
   SubnetIds:
-    # a comma separated list, at least 2 availability zones because rds requires it
+    # 2 subnets in 2 availability zones
+    # rds and the load balancer each need at least 2
+    # every extra zone is an additional fee
     Type: List<AWS::EC2::Subnet::Id>
+  ImageTag:
+    # the git commit id of the images to run (push-images.ps1 prints it)
+    Type: String
 
 Resources:
-  # firewall for the containers
-  # empty for now, the load balancer rule comes in 15.4
-  # created here so the database rule below can point at it
+  # ---------- bouncers (security groups) ----------
+
+  # anyone on the internet can come in on port 80
+  LoadBalancerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: retirement-tracker load balancer
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+
+  # the containers bouncer, only lets in the load balancer on each apps port
+  # the containers get public ips so they can pull images without a nat gateway
+  # nothing else on the internet is on the guest list
   AppSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: retirement-tracker containers
       VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
+        - IpProtocol: tcp
+          FromPort: 8081
+          ToPort: 8081
+          SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
+        - IpProtocol: tcp
+          FromPort: 8082
+          ToPort: 8082
+          SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
 
-  # firewall for the database
-  # only lets in postgres traffic (5432) from things in the app security group
-  # no ip ranges at all so my laptop and the internet cant reach it
+  # the databases bouncer, only containers in the app security group on 5432
   DatabaseSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
@@ -37,7 +65,8 @@ Resources:
           ToPort: 5432
           SourceSecurityGroupId: !Ref AppSecurityGroup
 
-  # which subnets rds is allowed to use
+  # database
+
   DatabaseSubnetGroup:
     Type: AWS::RDS::DBSubnetGroup
     Properties:
@@ -46,38 +75,346 @@ Resources:
 
   Database:
     Type: AWS::RDS::DBInstance
-    # rds defaults to taking a final snapshot when the stack is deleted
-    # that snapshot would sit there costing storage forever, and demo data isnt worth keeping
-    # Delete means really gone (in production this would be Snapshot or Retain)
+    # no leftover snapshot after a demo production would use Snapshot or Retain
     DeletionPolicy: Delete
     UpdateReplacePolicy: Delete
     Properties:
       Engine: postgres
-      # no EngineVersion so rds picks its current default postgres version
-      # flyway creates the same table on any recent version
       DBInstanceClass: db.t4g.micro
       AllocatedStorage: 20
       StorageType: gp3
-      # the database flyway will create the goals table in, same name as docker compose
       DBName: goals
       MasterUsername: goals
-      # rds makes up the password and keeps it in secrets manager, nobody ever types or sees it
+      # rds makes up the password and keeps it in secrets manager
       ManageMasterUserPassword: true
-      # no public ip, only reachable from inside the vpc through the security group
       PubliclyAccessible: false
-      # one availability zone and no automatic backups, cheaper and faster to create for a demo
       MultiAZ: false
       BackupRetentionPeriod: 0
       DBSubnetGroupName: !Ref DatabaseSubnetGroup
       VPCSecurityGroups:
         - !Ref DatabaseSecurityGroup
 
+  # ecs
+
+  # a named group for the running containers, fargate supplies the machines
+  Cluster:
+    Type: AWS::ECS::Cluster
+
+  # where container output (the spring logs) goes, kept 3 days to reduce cost
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: /retirement-tracker
+      RetentionInDays: 3
+
+  # the setup access
+  # ecs uses it before the app starts to pull the image from ecr,
+  # read the database password, and send logs to cloudwatch
+  # the app itself never uses it (would be a task roll not needed)
+  TaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      # only the ecs tasks service
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      # aws managed policy for pulling from ecr and writing logs
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      # least privilege, it can read this one secret and nothing else in secrets manager
+      Policies:
+        - PolicyName: read-database-secret
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !GetAtt Database.MasterUserSecret.SecretArn
+
+  # task definitions (recipes)
+
+  GoalsTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: retirement-tracker-goals
+      RequiresCompatibilities: [FARGATE]
+      # each task gets its own network card and ip, needed for fargate
+      NetworkMode: awsvpc
+      # half a vcpu and 1 gb, cpu and memory are strings in task definitions
+      Cpu: '512'
+      Memory: '1024'
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      # local builds x86 images so the tasks have to be x86 too
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      ContainerDefinitions:
+        - Name: goals-service
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/retirement-tracker/goals-service:${ImageTag}'
+          Essential: true
+          PortMappings:
+            - ContainerPort: 8081
+          # same as docker compose, overrides application.properties
+          # postgres on rds requires ssl and the driver turns it on by itself
+          Environment:
+            - Name: SPRING_DATASOURCE_URL
+              Value: !Sub 'jdbc:postgresql://${Database.Endpoint.Address}:5432/goals'
+            - Name: SPRING_DATASOURCE_USERNAME
+              Value: goals
+          # ecs reads the password key from the rds secret at startup and hands it in as an env var
+          # it never shows up in the template, the console, or code
+          Secrets:
+            - Name: SPRING_DATASOURCE_PASSWORD
+              ValueFrom: !Sub '${Database.MasterUserSecret.SecretArn}:password::'
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: goals
+
+  ProjectionsTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: retirement-tracker-projections
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '512'
+      Memory: '1024'
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      ContainerDefinitions:
+        # stateless math so no database settings at all
+        - Name: projections-service
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/retirement-tracker/projections-service:${ImageTag}'
+          Essential: true
+          PortMappings:
+            - ContainerPort: 8082
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: projections
+
+  FrontendTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: retirement-tracker-frontend
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      # nginx serving files needs very little, the smallest fargate size
+      Cpu: '256'
+      Memory: '512'
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      ContainerDefinitions:
+        - Name: frontend
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/retirement-tracker/frontend:${ImageTag}'
+          Essential: true
+          PortMappings:
+            - ContainerPort: 80
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: frontend
+
+  # target groups (roads)
+  # TargetType ip because fargate tasks are reached by their own ip
+  # the traffic cop radios ahead every 15 seconds and needs 2 good answers before sending traffic
+  # deregistration delay 10 seconds so deploys and deletes dont wait the default 5 minutes
+
+  GoalsTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      TargetType: ip
+      Protocol: HTTP
+      Port: 8081
+      HealthCheckPath: /actuator/health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: '10'
+
+  ProjectionsTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      TargetType: ip
+      Protocol: HTTP
+      Port: 8082
+      HealthCheckPath: /actuator/health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: '10'
+
+  FrontendTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      TargetType: ip
+      Protocol: HTTP
+      Port: 80
+      # nginx has no actuator
+      HealthCheckPath: /
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: '10'
+
+  #  load balancer (traffic cop)
+
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: application
+      # internet facing has a public address anyone can visit
+      Scheme: internet-facing
+      Subnets: !Ref SubnetIds
+      SecurityGroups:
+        - !Ref LoadBalancerSecurityGroup
+
+  # listens on port 80, anything without a matching rule goes to the frontend
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref FrontendTargetGroup
+
+  # instruction card, lower priority numbers are checked first
+  # same paths as proxy.conf.json and nginx.local.conf so angular works the same everywhere
+  GoalsListenerRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref Listener
+      Priority: 10
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values: ['/api/goals', '/api/goals/*']
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref GoalsTargetGroup
+
+  ProjectionsListenerRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref Listener
+      Priority: 20
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values: ['/api/projections', '/api/projections/*']
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref ProjectionsTargetGroup
+
+  # services
+  # each keeps 1 task running, attaches it to its road, and replaces it if it goes unhealthy
+  # DependsOn makes sure the target group is connected to the load balancer before the service joins it
+  # grace period gives spring time to start before failed health checks count against it
+  # circuit breaker trips and rolls back to the last working version if a deploy keeps failing
+
+  GoalsService:
+    Type: AWS::ECS::Service
+    DependsOn: GoalsListenerRule
+    Properties:
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref GoalsTaskDefinition
+      LaunchType: FARGATE
+      DesiredCount: 1
+      HealthCheckGracePeriodSeconds: 120
+      DeploymentConfiguration:
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: !Ref SubnetIds
+          SecurityGroups:
+            - !Ref AppSecurityGroup
+      LoadBalancers:
+        - ContainerName: goals-service
+          ContainerPort: 8081
+          TargetGroupArn: !Ref GoalsTargetGroup
+
+  ProjectionsService:
+    Type: AWS::ECS::Service
+    DependsOn: ProjectionsListenerRule
+    Properties:
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref ProjectionsTaskDefinition
+      LaunchType: FARGATE
+      DesiredCount: 1
+      HealthCheckGracePeriodSeconds: 120
+      DeploymentConfiguration:
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: !Ref SubnetIds
+          SecurityGroups:
+            - !Ref AppSecurityGroup
+      LoadBalancers:
+        - ContainerName: projections-service
+          ContainerPort: 8082
+          TargetGroupArn: !Ref ProjectionsTargetGroup
+
+  FrontendService:
+    Type: AWS::ECS::Service
+    DependsOn: Listener
+    Properties:
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref FrontendTaskDefinition
+      LaunchType: FARGATE
+      DesiredCount: 1
+      HealthCheckGracePeriodSeconds: 60
+      DeploymentConfiguration:
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: !Ref SubnetIds
+          SecurityGroups:
+            - !Ref AppSecurityGroup
+      LoadBalancers:
+        - ContainerName: frontend
+          ContainerPort: 80
+          TargetGroupArn: !Ref FrontendTargetGroup
+
 Outputs:
-  # the host name goals-service will connect to
+  # the public url of the demo
+  AppUrl:
+    Value: !Sub 'http://${LoadBalancer.DNSName}'
   DatabaseEndpoint:
     Value: !GetAtt Database.Endpoint.Address
-  # where the password lives, ecs reads it from here in 15.4
   DatabaseSecretArn:
     Value: !GetAtt Database.MasterUserSecret.SecretArn
-  AppSecurityGroupId:
-    Value: !Ref AppSecurityGroup
